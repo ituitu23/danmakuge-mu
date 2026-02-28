@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Ultimate Boss Rush</title>
+<style>
+body { margin:0; background:black; overflow:hidden; font-family:sans-serif;}
+#ui { position:absolute; top:10px; left:10px; font-size:20px; color:white; }
+
+#message {
+  position:absolute;
+  top:50%; left:50%;
+  transform:translate(-50%,-50%);
+  font-size:60px;
+  color:red;
+  text-align:center;
+  display:none;
+}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="ui">
+PLAYER HP: <span id="hp"></span>/150
+</div>
+
+<div id="message"></div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+canvas.width=window.innerWidth;
+canvas.height=window.innerHeight;
+
+let bullets=[];
+let bossBullets=[];
+let lastShot=0;
+let bossTimer=0;
+let bossIndex=0;
+let gameOver=false;
+let waiting=false;
+let countdown=5;
+
+const bosses=[
+  {maxHp:3500,hp:3500,color:"#aa0000"},
+  {maxHp:4000,hp:4000,color:"#0044ff"},
+  {maxHp:4500,hp:4500,color:"#008844"},
+  {maxHp:5000,hp:5000,color:"#7700cc"},
+  {maxHp:5500,hp:5500,color:"#ff8800"},
+  {maxHp:6000,hp:6000,color:"#00bbbb"},
+  {maxHp:9999,hp:9999,color:"#ffffff"}
+];
+
+const player={
+  x:canvas.width/2,
+  y:canvas.height-120,
+  hp:150,
+  maxHp:150,
+  speed:6,
+  fireRate:100,
+  damage:25
+};
+
+let keys={};
+document.addEventListener("keydown",e=>keys[e.key.toLowerCase()]=true);
+document.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+function currentBoss(){ return bosses[bossIndex]; }
+
+function autoShoot(){
+  if(waiting) return;
+  const now=Date.now();
+  if(now-lastShot>=player.fireRate){
+    lastShot=now;
+    const bossX=canvas.width/2;
+    const bossY=200;
+    let angle=Math.atan2(bossY-player.y,bossX-player.x);
+    bullets.push({
+      x:player.x,
+      y:player.y,
+      dx:Math.cos(angle)*14,
+      dy:Math.sin(angle)*14,
+      damage:player.damage
+    });
+  }
+}
+
+function bossShoot(){
+  if(waiting) return;
+  bossTimer++;
+  const isFinal = bossIndex === bosses.length-1;
+  const interval = isFinal ? 30 : 60;
+  const count = isFinal ? 9 : 5;
+  const speed = isFinal ? 3.5 : 2.5;
+
+  if(bossTimer>=interval){
+    bossTimer=0;
+    const bossX=canvas.width/2;
+    const bossY=200;
+    const baseAngle=Math.atan2(player.y-bossY,player.x-bossX);
+    const spread=Math.PI/2;
+
+    for(let i=0;i<count;i++){
+      let ratio=i/(count-1);
+      let angle=baseAngle - spread/2 + ratio*spread;
+
+      bossBullets.push({
+        x:bossX,
+        y:bossY,
+        dx:Math.cos(angle)*speed,
+        dy:Math.sin(angle)*speed,
+        size:22,
+        bounced:false,
+        damage:10
+      });
+    }
+  }
+}
+
+function startNextBoss(){
+  waiting=true;
+  countdown=5;
+  document.getElementById("message").style.display="block";
+
+  const interval=setInterval(()=>{
+    document.getElementById("message").innerText=
+      "5秒後に始まります\n"+countdown;
+    countdown--;
+    if(countdown<0){
+      clearInterval(interval);
+      document.getElementById("message").style.display="none";
+      waiting=false;
+
+      // HP全回復
+      player.hp=player.maxHp;
+
+      // ボスHPリセット
+      currentBoss().hp=currentBoss().maxHp;
+
+      bullets=[];
+      bossBullets=[];
+    }
+  },1000);
+}
+
+function update(){
+  if(gameOver) return;
+
+  if(!waiting){
+    if(keys["w"] || keys["arrowup"]) player.y-=player.speed;
+    if(keys["s"] || keys["arrowdown"]) player.y+=player.speed;
+    if(keys["a"] || keys["arrowleft"]) player.x-=player.speed;
+    if(keys["d"] || keys["arrowright"]) player.x+=player.speed;
+  }
+
+  player.x=Math.max(20,Math.min(canvas.width-20,player.x));
+  player.y=Math.max(20,Math.min(canvas.height-20,player.y));
+
+  autoShoot();
+  bossShoot();
+
+  bullets.forEach(b=>{
+    b.x+=b.dx; b.y+=b.dy;
+    if(Math.hypot(b.x-canvas.width/2,b.y-200)<60){
+      currentBoss().hp-=b.damage;
+      b.hit=true;
+    }
+  });
+  bullets=bullets.filter(b=>!b.hit);
+
+  // ボス弾更新
+  let remainingBullets=[];
+  bossBullets.forEach(b=>{
+    b.x+=b.dx; b.y+=b.dy;
+
+    // 壁反射
+    if(!b.bounced){
+      if(b.x-b.size<=0 || b.x+b.size>=canvas.width){ b.dx*=-1; b.bounced=true; b.damage/=2; }
+      if(b.y-b.size<=0 || b.y+b.size>=canvas.height){ b.dy*=-1; b.bounced=true; b.damage/=2; }
+    }
+
+    // 味方に当たったら消える
+    if(Math.hypot(b.x-player.x,b.y-player.y)<20){
+      player.hp-=b.damage;
+      if(player.hp<0) player.hp=0;
+      return; // この弾は消える
+    }
+
+    remainingBullets.push(b);
+  });
+  bossBullets=remainingBullets;
+
+  // ボス撃破
+  if(!waiting && currentBoss().hp<=0){
+    bossIndex++;
+    if(bossIndex>=bosses.length){
+      document.getElementById("message").innerText="🔥 真・完全勝利 🔥";
+      document.getElementById("message").style.display="block";
+      gameOver=true;
+    } else startNextBoss();
+  }
+
+  if(player.hp<=0 && !waiting){
+    document.getElementById("message").innerText="GAME OVER";
+    document.getElementById("message").style.display="block";
+    gameOver=true;
+  }
+
+  document.getElementById("hp").innerText=Math.floor(player.hp);
+}
+
+function drawBoss(){
+  if(waiting) return;
+  const boss=currentBoss();
+  if(!boss) return;
+
+  ctx.save();
+  ctx.translate(canvas.width/2,200);
+  ctx.beginPath();
+  ctx.arc(0,0,50,0,Math.PI*2);
+  ctx.fillStyle=boss.color;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBossHpBar(){
+  if(waiting) return;
+  const boss=currentBoss();
+  if(!boss) return;
+  const barWidth=400;
+  const barHeight=20;
+  const x=(canvas.width-barWidth)/2;
+  const y=20;
+  ctx.fillStyle="#333";
+  ctx.fillRect(x,y,barWidth,barHeight);
+  const hpWidth=barWidth*(boss.hp/boss.maxHp);
+  ctx.fillStyle="lime";
+  ctx.fillRect(x,y,hpWidth,barHeight);
+  ctx.strokeStyle="white";
+  ctx.strokeRect(x,y,barWidth,barHeight);
+  ctx.fillStyle="white";
+  ctx.font="16px sans-serif";
+  ctx.textAlign="center";
+  ctx.fillText(`${Math.floor(boss.hp)} / ${boss.maxHp}`, x+barWidth/2, y+barHeight-4);
+}
+
+function draw(){
+  ctx.fillStyle="#111";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="cyan";
+  ctx.beginPath();
+  ctx.arc(player.x,player.y,20,0,Math.PI*2);
+  ctx.fill();
+
+  drawBoss();
+  drawBossHpBar();
+
+  ctx.fillStyle="yellow";
+  bullets.forEach(b=>{ ctx.beginPath(); ctx.arc(b.x,b.y,4,0,Math.PI*2); ctx.fill(); });
+
+  ctx.fillStyle="orange";
+  bossBullets.forEach(b=>{ ctx.beginPath(); ctx.arc(b.x,b.y,b.size,0,Math.PI*2); ctx.fill(); });
+}
+
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>
